@@ -19,6 +19,8 @@ export default class SpinalDocument extends SpinalFile {
     getVersionHistory(): Promise<FileVersion[]>;
     linkToNode(parentNode: SpinalNode | SpinalDocument, contextNode?: SpinalContext): Promise<SpinalNode>;
     remove(unlinkToAll?: boolean): Promise<boolean>;
+    private _remove;
+    private _removeChild;
     removeFromParent(parentNode: SpinalNode): Promise<boolean>;
     removeFromContext(contextNode: SpinalContext, unLinkRefs?: boolean): Promise<boolean>;
     removeAllLinks(): Promise<boolean>;
@@ -28,6 +30,7 @@ export default class SpinalDocument extends SpinalFile {
     createNode(): Promise<SpinalNode>;
     isDirectory(): boolean;
     private _addNodeToInfo;
+    private _getNextVersionNumber;
     private _loadVersionHistory;
 }
 export { SpinalDocument };

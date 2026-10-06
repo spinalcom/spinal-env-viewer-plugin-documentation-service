@@ -43,9 +43,18 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
     async updateVersion(buffer, versionName, chunkSize) {
         if (this.isDirectory())
             throw new Error("Cannot update version of a directory.");
-        const hashes = await versionUtils_1.default.getInstance().convertFileToHashes(buffer, Array.from(this.hashes), chunkSize);
         const versionHistory = await this._loadVersionHistory();
-        const newVersion = new FileVersion_1.default({ version: versionName || versionHistory.length + 1, hashes });
+        // Version names must be unique: a version is read, restored and removed by its name.
+        const existingNames = Array.from(versionHistory).map((version) => `${version.version?.get()}`);
+        if (versionName && existingNames.includes(`${versionName}`))
+            throw (0, files_1.createDocumentaryError)(`Version "${versionName}" already exists for this file.`, 409);
+        const newVersionName = versionName || this._getNextVersionNumber(existingNames);
+        // Checked before any write: an empty file has no chunk, so the version would have no content.
+        const fileBuffer = await (0, files_1.convertFileToBuffer)(buffer);
+        if (fileBuffer.length === 0)
+            throw (0, files_1.createDocumentaryError)("The file is empty: empty files cannot be stored.", 400);
+        const hashes = await versionUtils_1.default.getInstance().convertFileToHashes(fileBuffer, Array.from(this.hashes), chunkSize);
+        const newVersion = new FileVersion_1.default({ version: newVersionName, hashes });
         versionHistory.push(newVersion); // Add new version to history
         this.hashes.concat(newVersion.hashes); // Update file hashes with new version's hashes
         this.mod_attr("currentVersion", new spinal_core_connectorjs_1.Ptr(newVersion)); // Update current version pointer
@@ -90,18 +99,23 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
             const versionFound = versionsArray.find((version) => version.version.get() == versionName);
             if (!versionFound)
                 throw new Error(`Version ${versionName} not found.`);
+            if (versionsArray.length == 1)
+                throw new Error("Cannot remove the only version of the file.");
             versionHistory.remove(versionFound);
             return true;
         }
-        // If the version to remove is the current version, ensure there are other versions to switch to
-        if (versionsArray.length == 1)
+        // The current version is replaced by the most recent of the other versions.
+        const isCurrent = (version) => version === currentVersion || (typeof version._server_id !== "undefined" && version._server_id === currentVersion._server_id);
+        const otherVersions = versionsArray.filter((version) => !isCurrent(version));
+        if (otherVersions.length == 0)
             throw new Error("Cannot remove the only version of the file.");
-        // Find the last version based on creation date
-        const lastVersion = [...versionsArray].sort((a, b) => b.creationDate.get() - a.creationDate.get())[0];
-        if (!lastVersion)
-            throw new Error("No other version found to set as current.");
-        this.mod_attr("currentVersion", new spinal_core_connectorjs_1.Ptr(lastVersion)); // Set the last version as the current version
-        versionHistory.remove(currentVersion); // Remove the current version from history
+        // Most recent by creation date; on equal dates, the last one added to the history.
+        const nextVersion = otherVersions.reduce((latest, version) => (version.creationDate.get() >= latest.creationDate.get() ? version : latest));
+        this.mod_attr("currentVersion", new spinal_core_connectorjs_1.Ptr(nextVersion)); // Set the most recent remaining version as the current version
+        for (const version of versionsArray) {
+            if (isCurrent(version))
+                versionHistory.remove(version); // Remove the current version from history
+        }
         return true;
     }
     async getVersionByName(versionName) {
@@ -130,33 +144,51 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
         return (0, files_1.addSpinalDocumentAsNodeChild)(parentNode, this._node, relationName, contextNode);
     }
     async remove(unlinkToAll = true) {
+        return this._remove(unlinkToAll, new Set());
+    }
+    async _remove(unlinkToAll, visited) {
         if (!this._node)
             this._node = (await this.getNode());
         if (!this._node)
             return false;
-        const parentNodes = await this._node.getParents([constants_1.TO_FILE_RELATION, constants_1.TO_FOLDER_RELATION]);
-        const unlinkPromises = parentNodes.map(async (parent) => {
-            if (!unlinkToAll && (0, files_1.isRootDirectoryNode)(parent))
-                return true;
-            return (0, files_1.removeFileNodeFromParent)(parent, this._node);
-        });
-        return Promise.all(unlinkPromises)
-            .then(async () => {
+        const node = this._node;
+        if (visited.has(node))
+            return true;
+        visited.add(node);
+        try {
+            // Children first: once the directory is detached, they can no longer be reached from it.
+            let childrenRemoved = true;
+            if (this.isDirectory()) {
+                const children = await node.getChildren([constants_1.TO_FOLDER_RELATION, constants_1.TO_FILE_RELATION]);
+                for (const child of children) {
+                    if (!(await this._removeChild(child, unlinkToAll, visited)))
+                        childrenRemoved = false;
+                }
+            }
+            const parentNodes = await node.getParents([constants_1.TO_FILE_RELATION, constants_1.TO_FOLDER_RELATION]);
+            const results = await Promise.all(parentNodes.map(async (parent) => {
+                if (!unlinkToAll && (0, files_1.isRootDirectoryNode)(parent))
+                    return true;
+                return (0, files_1.removeFileNodeFromParent)(parent, node);
+            }));
             // If the document is a directory, remove it from its children
             if (this.isDirectory())
-                await this._node?._removeFromChildren();
-            return true;
-        })
-            .catch(() => false);
-        // if (!this.isDirectory()) return removeFileNode(this._node, undefined, unlinkToAll);
-        // const files = await this._node.getChildren([TO_FOLDER_RELATION, TO_FILE_RELATION]);
-        // const promises: Promise<boolean | boolean[]>[] = [];
-        // for (const file of files) {
-        // 	promises.push(file.remove());
-        // }
-        // return Promise.all(promises).then((result) => {
-        // 	return true;
-        // });
+                await node._removeFromChildren();
+            return childrenRemoved && results.every((result) => result);
+        }
+        catch (error) {
+            return false;
+        }
+    }
+    // A child that has another parent (except a node's files root directory) is only detached from this directory.
+    async _removeChild(child, unlinkToAll, visited) {
+        const node = this._node;
+        const parents = await child.getParents([constants_1.TO_FILE_RELATION, constants_1.TO_FOLDER_RELATION]);
+        const hasOtherParent = parents.some((parent) => parent !== node && !(0, files_1.isRootDirectoryNode)(parent));
+        const childModel = await (0, files_1.getFileModelFromNode)(child);
+        if (hasOtherParent || !(childModel instanceof SpinalDocument))
+            return (0, files_1.removeFileNodeFromParent)(node, child);
+        return childModel._remove(unlinkToAll, visited);
     }
     async removeFromParent(parentNode) {
         if (!this._node)
@@ -173,9 +205,15 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
         // I don't use node.getParentsInContext because it doesn't return the context node if the file is directly linked to it.
         // const parents = await this._node.getParentsInContext(contextNode, [TO_FILE_RELATION, TO_FOLDER_RELATION]);
         const parents = await (0, files_1.getNodeParentsInContext)(this._node, contextNode, [constants_1.TO_FILE_RELATION, constants_1.TO_FOLDER_RELATION]);
+        // Not in this context: nothing is removed, and the links to the objects are kept.
+        if (parents.length == 0)
+            return false;
         const unLinkPromises = parents.map((parent) => (0, files_1.removeFileNodeFromParent)(parent, this._node));
         return Promise.all(unLinkPromises)
-            .then(async () => {
+            .then(async (results) => {
+            // Links to the objects are only removed once the document has left the context.
+            if (!results.every((result) => result))
+                return false;
             if (!unLinkRefs)
                 return true;
             return this.removeAllLinks();
@@ -188,13 +226,10 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
         if (!this._node)
             return false;
         const parents = await this._node.getParents([constants_1.TO_FILE_RELATION, constants_1.TO_FOLDER_RELATION]);
-        const unlinkPromises = parents.map((parent) => {
-            if ((0, files_1.isRootDirectoryNode)(parent))
-                return (0, files_1.removeFileNodeFromParent)(parent, this._node);
-            return Promise.resolve(false);
-        });
+        // Only the links to the objects (through their files root directory) are removed.
+        const unlinkPromises = parents.filter((parent) => (0, files_1.isRootDirectoryNode)(parent)).map((parent) => (0, files_1.removeFileNodeFromParent)(parent, this._node));
         return Promise.all(unlinkPromises)
-            .then(() => true)
+            .then((results) => results.every((result) => result))
             .catch(() => false);
     }
     getNode() {
@@ -239,6 +274,15 @@ class SpinalDocument extends spinal_core_connectorjs_1.File {
         const node = new spinal_env_viewer_graph_service_1.SpinalNode(name, type, this);
         this._info.add_attr({ node: new spinal_core_connectorjs_1.Ptr(node) });
         return node;
+    }
+    // Next automatic version name: highest numeric version name + 1, so it never reuses an existing name.
+    _getNextVersionNumber(existingNames) {
+        let max = 0;
+        for (const name of existingNames) {
+            if (/^\d+$/.test(name))
+                max = Math.max(max, parseInt(name, 10));
+        }
+        return max + 1;
     }
     _loadVersionHistory() {
         return new Promise((resolve, reject) => {

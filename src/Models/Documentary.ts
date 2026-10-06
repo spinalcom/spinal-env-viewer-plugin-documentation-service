@@ -1,6 +1,6 @@
 import { File as SpinalFile, Lst, Directory } from "spinal-core-connectorjs_type";
 import { SPINAL_RELATION_PTR_LST_TYPE, SpinalContext, SpinalGraph, SpinalNode } from "spinal-model-graph";
-import { _getFileAsBuffer, _getFileAttributes, _getFileChildren, _getOrCreateRootNode, addSpinalDocumentAsNodeChild, convertFileInTreeToSpecialFormat, convertFileToSpecialFormat, convertFileToSpinalDocument, convertTreeToFileBuffers, createorGetFileNode, getFileModelFromNode, removeFileNodeFromParent } from "../utils/files";
+import { _getFileAsBuffer, _getFileAttributes, _getFileChildren, _getOrCreateRootNode, addSpinalDocumentAsNodeChild, convertFileInTreeToSpecialFormat, convertFileToSpecialFormat, convertFileToSpinalDocument, convertTreeToFileBuffers, createDocumentaryError, createorGetFileNode, getFileModelFromNode, getNodeParentsInContext, removeFileNodeFromParent } from "../utils/files";
 import { DIRECTORY_MODEL_TYPE, DIRECTORY_NODE_TYPE, DOCUMENTARY_CONTEXT_TYPE, FILE_NODE_TYPE, TO_FILE_RELATION, TO_FOLDER_RELATION } from "./constants";
 import { fileFormat, FilesArgType, IFileInfo } from "../interfaces";
 import { FileVersion, SpinalDocument } from "../models_spinalcom";
@@ -60,40 +60,50 @@ class SpinalDocumentary {
 
 	/**
 	 * Removes a file from a context and optionally removes descendants.
+	 * Descendants are processed before the directory is detached. A descendant that also has another parent
+	 * in the context is only detached from the removed directory.
 	 * @param {SpinalNode | SpinalDocument} fileNode File node/model to remove.
 	 * @param {SpinalContext} contextNode Context from which the file is removed.
 	 * @param {{ unlinkRefs?: boolean; removeChildren?: boolean }} [options] Removal options.
-	 * @returns {Promise<boolean>} True when completed.
+	 * @returns {Promise<boolean>} True when everything was removed, false if any removal failed.
 	 */
 	public async removeFileFromContext(fileNode: SpinalNode | SpinalDocument, contextNode: SpinalContext, options?: { unlinkRefs?: boolean; removeChildren?: boolean }): Promise<boolean> {
+		return this._removeFileFromContext(fileNode, contextNode, options, new Set());
+	}
+
+	private async _removeFileFromContext(fileNode: SpinalNode | SpinalDocument, contextNode: SpinalContext, options: { unlinkRefs?: boolean; removeChildren?: boolean } | undefined, visited: Set<SpinalNode>): Promise<boolean> {
 		const fileModel = fileNode instanceof SpinalNode ? await getFileModelFromNode(fileNode) : fileNode;
 		if (!fileModel || !(fileModel instanceof SpinalDocument)) throw new Error("File model not found for the given node.");
 
 		const unlinkRefs = options?.unlinkRefs ?? true;
-		await fileModel.removeFromContext(contextNode, unlinkRefs);
+		let childrenRemoved = true;
 
+		// Children first: once the directory is detached, they can no longer be reached from it.
 		if (options?.removeChildren && fileModel.isDirectory()) {
 			const node = await fileModel.getNode();
 			if (!node) throw new Error("Directory node not found.");
+			if (visited.has(node)) return true;
+			visited.add(node);
+
 			const children = await node.getChildren([TO_FOLDER_RELATION, TO_FILE_RELATION]);
-			const removeChildrenPromises = children.map((child: SpinalNode) => this.removeFileFromContext(child, contextNode, options));
-			await Promise.all(removeChildrenPromises);
+			for (const child of children) {
+				const removed = await this._removeChildFromContext(child, node, contextNode, options, visited);
+				if (!removed) childrenRemoved = false;
+			}
 		}
 
-		// if (unlinkRefs) await fileNode.removeAllLinks();
+		const removed = await fileModel.removeFromContext(contextNode, unlinkRefs);
+		return childrenRemoved && removed;
+	}
 
-		return true;
+	private async _removeChildFromContext(child: SpinalNode, directoryNode: SpinalNode, contextNode: SpinalContext, options: { unlinkRefs?: boolean; removeChildren?: boolean } | undefined, visited: Set<SpinalNode>): Promise<boolean> {
+		const parentsInContext = await getNodeParentsInContext(child, contextNode, [TO_FILE_RELATION, TO_FOLDER_RELATION]);
+		const hasOtherParent = parentsInContext.some((parent) => !_isSameNode(parent, directoryNode));
+		const childModel = await getFileModelFromNode(child);
 
-		// if (fileNode instanceof SpinalDocument) fileNode = (await fileNode.getNode()) as SpinalNode;
-		// if (fileNode.getType().get() !== DIRECTORY_NODE_TYPE) return removeFileNode(fileNode, contextNode, unlinkRefs);
-		// const files = await fileNode.getChildren([TO_FOLDER_RELATION, TO_FILE_RELATION]);
-		// const promises: Promise<boolean | boolean[]>[] = [];
-		// for (const file of files) {
-		// 	promises.push(this.removeFileFromContext(file, contextNode, unlinkRefs));
-		// }
-		// return Promise.all(promises).then((result) => {
-		// 	return true;
-		// });
+		// Kept elsewhere in the context, or not a SpinalDocument (e.g. imported from the Drive): only detached.
+		if (hasOtherParent || !(childModel instanceof SpinalDocument)) return removeFileNodeFromParent(directoryNode, child);
+		return this._removeFileFromContext(childModel, contextNode, options, visited);
 	}
 
 	/**
@@ -111,11 +121,15 @@ class SpinalDocumentary {
 
 	/**
 	 * Moves a document from a source parent to a target parent in context.
+	 * The document is added to the target before being removed from the source, so a failure never leaves it
+	 * without parent; if the removal from the source fails, the addition is rolled back.
 	 * @param {SpinalNode | SpinalDocument | SpinalFile} documentToMove File to move.
 	 * @param {SpinalNode | SpinalDocument | SpinalFile} sourceNode Current parent node.
 	 * @param {SpinalNode | SpinalDocument | SpinalFile} targetNode Destination parent node.
 	 * @param {SpinalContext} contextNode Context where the move occurs.
-	 * @returns {Promise<boolean>} True on success, false otherwise.
+	 * @returns {Promise<boolean>} True on success.
+	 * @throws {Error} (code 400) If a node is outside the context, the source is not a parent of the document,
+	 * or the target is the moved directory itself or one of its descendants; (code 500) if the move failed.
 	 */
 	public async moveDocumentInContext(documentToMove: SpinalNode | SpinalDocument | SpinalFile, sourceNode: SpinalNode | SpinalDocument | SpinalFile, targetNode: SpinalNode | SpinalDocument | SpinalFile, contextNode: SpinalContext): Promise<boolean> {
 		documentToMove = await createorGetFileNode(documentToMove);
@@ -126,11 +140,27 @@ class SpinalDocumentary {
 		if (!sourceNode.belongsToContext(contextNode) && sourceNode._server_id !== contextNode._server_id) throw new Error("Source node does not belong to the specified context.");
 		if (!targetNode.belongsToContext(contextNode) && targetNode._server_id !== contextNode._server_id) throw new Error("Target node does not belong to the specified context.");
 
-		await removeFileNodeFromParent(sourceNode, documentToMove);
+		const relationName = documentToMove.getType().get() == DIRECTORY_NODE_TYPE ? TO_FOLDER_RELATION : TO_FILE_RELATION;
+		if (!(await _hasChild(sourceNode, documentToMove, relationName))) throw createDocumentaryError("Source node is not a parent of the document to move.", 400);
+		if (_isSameNode(sourceNode, targetNode)) return true; // Already in place.
 
-		return this.addFileToNodeInContext(targetNode, documentToMove, contextNode)
-			.then((result) => !!result)
-			.catch(() => false);
+		// Moving a directory into itself or one of its descendants would create a cycle.
+		if (await _isInSubtree(documentToMove, targetNode)) throw createDocumentaryError("Cannot move a directory into itself or one of its subdirectories.", 400);
+
+		const alreadyInTarget = await _hasChild(targetNode, documentToMove, relationName);
+		if (!alreadyInTarget) {
+			const added = await this.addFileToNodeInContext(targetNode, documentToMove, contextNode);
+			if (added.length == 0) throw createDocumentaryError("Failed to add the document to the target node.", 500);
+		}
+
+		// The relations of a moved directory are always kept.
+		const removed = await removeFileNodeFromParent(sourceNode, documentToMove, false);
+		if (!removed) {
+			if (!alreadyInTarget) await removeFileNodeFromParent(targetNode, documentToMove, false);
+			throw createDocumentaryError("Failed to remove the document from the source node: the move was cancelled.", 500);
+		}
+
+		return true;
 	}
 
 	// public async copyFileInContext(fileNode: SpinalNode | SpinalDocument | SpinalFile, targetNode: SpinalNode | SpinalDocument | SpinalFile, contextNode: SpinalContext, useSymbolicLink: boolean = false): Promise<SpinalNode | null> {
@@ -442,6 +472,32 @@ class SpinalDocumentary {
 	// 		.then((result) => !!result)
 	// 		.catch(() => false);
 	// }
+}
+
+function _isSameNode(a: SpinalNode, b: SpinalNode): boolean {
+	return a === b || a.getId().get() === b.getId().get();
+}
+
+async function _hasChild(parentNode: SpinalNode, childNode: SpinalNode, relationName: string): Promise<boolean> {
+	const children = await parentNode.getChildren([relationName]);
+	return children.some((child) => _isSameNode(child, childNode));
+}
+
+// True if candidate is rootNode itself or one of its descendants (file tree relations).
+async function _isInSubtree(rootNode: SpinalNode, candidate: SpinalNode): Promise<boolean> {
+	const visited = new Set<SpinalNode>();
+	const queue: SpinalNode[] = [rootNode];
+
+	while (queue.length > 0) {
+		const node = queue.shift() as SpinalNode;
+		if (visited.has(node)) continue;
+		visited.add(node);
+
+		if (_isSameNode(node, candidate)) return true;
+		queue.push(...(await node.getChildren([TO_FOLDER_RELATION, TO_FILE_RELATION])));
+	}
+
+	return false;
 }
 
 export { SpinalDocumentary };

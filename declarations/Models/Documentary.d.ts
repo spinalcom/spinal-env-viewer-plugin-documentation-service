@@ -37,15 +37,19 @@ declare class SpinalDocumentary {
     addExistingFileToContext(fileNode: SpinalNode | SpinalDocument | SpinalFile, parentNode: SpinalNode, contextNode: SpinalContext): Promise<SpinalNode | null>;
     /**
      * Removes a file from a context and optionally removes descendants.
+     * Descendants are processed before the directory is detached. A descendant that also has another parent
+     * in the context is only detached from the removed directory.
      * @param {SpinalNode | SpinalDocument} fileNode File node/model to remove.
      * @param {SpinalContext} contextNode Context from which the file is removed.
      * @param {{ unlinkRefs?: boolean; removeChildren?: boolean }} [options] Removal options.
-     * @returns {Promise<boolean>} True when completed.
+     * @returns {Promise<boolean>} True when everything was removed, false if any removal failed.
      */
     removeFileFromContext(fileNode: SpinalNode | SpinalDocument, contextNode: SpinalContext, options?: {
         unlinkRefs?: boolean;
         removeChildren?: boolean;
     }): Promise<boolean>;
+    private _removeFileFromContext;
+    private _removeChildFromContext;
     /**
      * Creates a directory and links it under a parent node in context.
      * @param {SpinalNode} parentNode Parent node receiving the directory.
@@ -57,11 +61,15 @@ declare class SpinalDocumentary {
     addDirectoryToNodeInContext(parentNode: SpinalNode, name: string, contextNode?: SpinalContext, icon?: string): Promise<SpinalNode>;
     /**
      * Moves a document from a source parent to a target parent in context.
+     * The document is added to the target before being removed from the source, so a failure never leaves it
+     * without parent; if the removal from the source fails, the addition is rolled back.
      * @param {SpinalNode | SpinalDocument | SpinalFile} documentToMove File to move.
      * @param {SpinalNode | SpinalDocument | SpinalFile} sourceNode Current parent node.
      * @param {SpinalNode | SpinalDocument | SpinalFile} targetNode Destination parent node.
      * @param {SpinalContext} contextNode Context where the move occurs.
-     * @returns {Promise<boolean>} True on success, false otherwise.
+     * @returns {Promise<boolean>} True on success.
+     * @throws {Error} (code 400) If a node is outside the context, the source is not a parent of the document,
+     * or the target is the moved directory itself or one of its descendants; (code 500) if the move failed.
      */
     moveDocumentInContext(documentToMove: SpinalNode | SpinalDocument | SpinalFile, sourceNode: SpinalNode | SpinalDocument | SpinalFile, targetNode: SpinalNode | SpinalDocument | SpinalFile, contextNode: SpinalContext): Promise<boolean>;
     /**

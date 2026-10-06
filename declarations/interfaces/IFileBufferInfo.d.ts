@@ -10,11 +10,13 @@ export interface IFileFormattedInfo {
     name: string;
     path: string;
     serverId: number;
+    nodeId?: number;
     data: Buffer | string | NodeJS.ReadableStream;
 }
 export interface IFileInfo {
     name?: string;
     path?: string;
     serverId?: number;
+    nodeId?: number;
     data?: Buffer | string | NodeJS.ReadableStream;
 }
