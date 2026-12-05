@@ -10,6 +10,7 @@ const SpinalDocument_1 = require("../models_spinalcom/SpinalDocument");
 const versionUtils_1 = require("./versionUtils");
 const FileVersion_1 = require("../models_spinalcom/FileVersion");
 const stream_1 = require("stream");
+const spinalCore = require("spinal-core-connectorjs");
 const Documentary_1 = require("../Models/Documentary");
 // Error carrying an HTTP-like status code: the API routes send "error.code" as the response status.
 function createDocumentaryError(message, code) {
@@ -176,6 +177,22 @@ async function _getFileAsBuffer(file, hubUrl = "") {
     });
 }
 exports._getFileAsBuffer = _getFileAsBuffer;
+/**
+ * The session of the connection for a file read (X-Spinal-Session), for the hubs that ask for it (SpinalHub 4.3.0 and
+ * later with --files-need-session): given by pathFileRequest of spinal-core-connectorjs 2.6.0 and later. With an older
+ * connector, or no connection yet, no header: the request is the same as before.
+ */
+function hubFileHeaders(serverId) {
+    const pathFileRequest = spinalCore.pathFileRequest;
+    if (typeof pathFileRequest !== "function" || serverId === undefined)
+        return {};
+    try {
+        return pathFileRequest(serverId).headers || {};
+    }
+    catch (e) {
+        return {};
+    }
+}
 async function getPathData(pathModel, hubUrl = "") {
     await waitUntilPathIsLoaded(pathModel);
     const dynamicId = pathModel._server_id;
@@ -184,7 +201,7 @@ async function getPathData(pathModel, hubUrl = "") {
     const path = `${hubUrl}/sceen/_?u=${dynamicId}`;
     const client = axios_1.default.create({ baseURL: hubUrl });
     (0, axios_retry_1.default)(client, { retries: 5, retryDelay: axios_retry_1.default.exponentialDelay });
-    return client.get(path, { responseType: "arraybuffer" }).then((response) => {
+    return client.get(path, { responseType: "arraybuffer", headers: hubFileHeaders(dynamicId) }).then((response) => {
         return Buffer.from(response.data);
         // return new Uint8Array(response.data);
     });
