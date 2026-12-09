@@ -1,5 +1,4 @@
-/// <reference types="node" />
-/// <reference types="node" />
+/// <reference types="node" preserve="true" />
 import { File as spinalFile } from 'spinal-core-connectorjs';
 import { SpinalNode } from 'spinal-env-viewer-graph-service';
 export declare class FileExplorer {

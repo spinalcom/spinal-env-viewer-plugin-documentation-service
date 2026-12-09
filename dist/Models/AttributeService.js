@@ -22,10 +22,13 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.attributeService = exports.AttributeService = void 0;
 const spinal_core_connectorjs_1 = require("spinal-core-connectorjs");
-const spinal_env_viewer_context_geographic_service_1 = require("spinal-env-viewer-context-geographic-service");
+const spinal_env_viewer_context_geographic_service_1 = __importDefault(require("spinal-env-viewer-context-geographic-service"));
 const spinal_env_viewer_graph_service_1 = require("spinal-env-viewer-graph-service");
 const spinal_models_documentation_1 = require("spinal-models-documentation");
 const constants_1 = require("./constants");
@@ -185,10 +188,10 @@ class AttributeService {
      */
     async addAttributeByCategoryName(node, categoryName, label, value = '', type, unit) {
         categoryName = categoryName.toString().trim();
-        label = label?.toString().trim();
-        value = value?.toString().trim();
-        type = type?.toString().trim();
-        unit = unit?.toString().trim();
+        label = label === null || label === void 0 ? void 0 : label.toString().trim();
+        value = value === null || value === void 0 ? void 0 : value.toString().trim();
+        type = type === null || type === void 0 ? void 0 : type.toString().trim();
+        unit = unit === null || unit === void 0 ? void 0 : unit.toString().trim();
         if (!(node instanceof spinal_env_viewer_graph_service_1.SpinalNode))
             throw new Error('node must be a spinalNode instance');
         if (!label || label.length === 0)
@@ -213,10 +216,10 @@ class AttributeService {
      * @memberof AttributeService
      */
     addAttributeByCategory(node, category, label, value, type, unit) {
-        label = label?.toString().trim();
-        value = value?.toString().trim();
-        type = type?.toString().trim();
-        unit = unit?.toString().trim();
+        label = label === null || label === void 0 ? void 0 : label.toString().trim();
+        value = value === null || value === void 0 ? void 0 : value.toString().trim();
+        type = type === null || type === void 0 ? void 0 : type.toString().trim();
+        unit = unit === null || unit === void 0 ? void 0 : unit.toString().trim();
         if (!(node instanceof spinal_env_viewer_graph_service_1.SpinalNode))
             throw new Error('node must be a spinalNode instance');
         if (!label || label.length === 0)
@@ -323,6 +326,7 @@ class AttributeService {
      * @memberof AttributeService
      */
     async updateAttribute(node, category, label, newValues, createIt = false) {
+        var _a;
         const [attribute] = await this.getAttributesByCategory(node, category, label);
         if (!attribute && !createIt)
             throw new Error('no attribute found');
@@ -330,7 +334,7 @@ class AttributeService {
             const _category = typeof category === 'string'
                 ? await this.getCategoryByName(node, category)
                 : category;
-            return this.addAttributeByCategory(node, _category, label, newValues.value?.toString().trim());
+            return this.addAttributeByCategory(node, _category, label, (_a = newValues.value) === null || _a === void 0 ? void 0 : _a.toString().trim());
         }
         if (newValues.label)
             attribute.setLabel(newValues.label);
@@ -397,8 +401,8 @@ class AttributeService {
     async setAttributeById(node, serverId, new_label, new_value, new_type, new_unit) {
         new_label = new_label.toString().trim();
         new_value = new_value.toString().trim();
-        new_type = new_type?.toString().trim();
-        new_unit = new_unit?.toString().trim();
+        new_type = new_type === null || new_type === void 0 ? void 0 : new_type.toString().trim();
+        new_unit = new_unit === null || new_unit === void 0 ? void 0 : new_unit.toString().trim();
         const labelIsValid = new_label && new_label.toString().trim().length > 0;
         const valueIsValid = typeof new_value !== 'undefined';
         if (!(labelIsValid && valueIsValid))
@@ -646,8 +650,8 @@ class AttributeService {
         // if (!(labelIsValid && valueIsValid)) return;
         label = label.toString().trim();
         value = value.toString().trim();
-        type = type?.toString().trim();
-        unit = unit?.toString().trim();
+        type = type === null || type === void 0 ? void 0 : type.toString().trim();
+        unit = unit === null || unit === void 0 ? void 0 : unit.toString().trim();
         if (!(node instanceof spinal_env_viewer_graph_service_1.SpinalNode))
             throw new Error('node must be a spinalNode instance');
         if (!label || label.length === 0)

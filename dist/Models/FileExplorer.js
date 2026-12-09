@@ -22,6 +22,7 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+/// <reference types="node" preserve="true" />
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileExplorer = void 0;
 const spinal_core_connectorjs_1 = require("spinal-core-connectorjs");

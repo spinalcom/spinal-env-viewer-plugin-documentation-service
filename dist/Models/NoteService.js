@@ -45,11 +45,12 @@ class NoteService {
      * @memberof NoteService
      */
     async addNote(node, userInfo, note, type, file, noteContextId, noteGroupId, viewPoint) {
+        var _a;
         if (!(node instanceof spinal_env_viewer_graph_service_1.SpinalNode))
             throw 'node must be a SpinalNode';
         if (file && !(file instanceof spinal.File))
             throw 'File must be a SpinalFile';
-        const spinalNote = new spinal_models_documentation_1.SpinalNote(userInfo.username, note, userInfo.userId?.toString(), type, file, viewPoint);
+        const spinalNote = new spinal_models_documentation_1.SpinalNote(userInfo.username, note, (_a = userInfo.userId) === null || _a === void 0 ? void 0 : _a.toString(), type, file, viewPoint);
         const noteNode = new spinal_env_viewer_graph_service_1.SpinalNode(`message-${Date.now()}`, constants_1.NOTE_TYPE, spinalNote);
         await node.addChild(noteNode, constants_1.NOTE_RELATION, spinal_env_viewer_graph_service_1.SPINAL_RELATION_PTR_LST_TYPE);
         // if (noteNode instanceof SpinalNode) {
@@ -97,6 +98,7 @@ class NoteService {
      * @memberof NoteService
      */
     async twinAddNote(node, userInfo, note, type, file, viewPoint, noteContextId, noteGroupId) {
+        var _a;
         if (!(node instanceof spinal_env_viewer_graph_service_1.SpinalNode))
             return;
         let uploaded = undefined;
@@ -107,7 +109,7 @@ class NoteService {
         if (typeof viewPoint !== 'undefined') {
             view = Object.keys(viewPoint).length > 0 ? viewPoint : undefined;
         }
-        const spinalNote = new spinal_models_documentation_1.SpinalNote(userInfo.username, note, userInfo.userId?.toString(), type, uploaded[0], view);
+        const spinalNote = new spinal_models_documentation_1.SpinalNote(userInfo.username, note, (_a = userInfo.userId) === null || _a === void 0 ? void 0 : _a.toString(), type, uploaded[0], view);
         const spinalNode = await node.addChild(spinalNote, constants_1.NOTE_RELATION, spinal_env_viewer_graph_service_1.SPINAL_RELATION_PTR_LST_TYPE);
         if (spinalNode && spinalNode.info) {
             spinalNode.info.name.set(`message-${Date.now()}`);

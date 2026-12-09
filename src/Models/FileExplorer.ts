@@ -21,6 +21,7 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
+/// <reference types="node" preserve="true" />
 
 import { Directory, File as spinalFile, Path } from 'spinal-core-connectorjs';
 import {

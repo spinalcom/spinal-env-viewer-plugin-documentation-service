@@ -3,11 +3,14 @@
   "types": "declarations",
   "author": "",
   "dependencies": {
-    "@types/node": "^18.11.9"
+    "@types/node": "^24.19.4"
   },
   "description": "",
   "devDependencies": {
-    "typescript": "^4.9.5"
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=24"
   },
   "keywords": [],
   "license": "ISC",
